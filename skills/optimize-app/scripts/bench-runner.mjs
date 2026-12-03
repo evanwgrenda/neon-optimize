@@ -386,6 +386,19 @@ function buildTrajectorySvg(config, entries) {
   </svg>`;
 }
 
+function buildGoalProgressHtml(config, totalGain) {
+  if (!config.goalPct || config.goalPct <= 0) return '';
+  const pct = Math.max(0, Math.min(100, (totalGain / config.goalPct) * 100));
+  const met = totalGain >= config.goalPct;
+  return `<div class="goal-wrap">
+    <div class="goal-head">
+      <span class="mono muted">Goal Progress (${escapeHtml(String(config.goalPct))}% target)</span>
+      <span class="mono" style="color:var(--neon-core)">${totalGain >= 0 ? '+' : ''}${totalGain}% / ${config.goalPct}% ${met ? '✦ GOAL MET' : ''}</span>
+    </div>
+    <div class="bar-track"><div class="bar-best" style="width:${pct.toFixed(1)}%"></div></div>
+  </div>`;
+}
+
 function writeHtmlReport(config, entries, htmlReportPath) {
   const baseline = entries.find((e) => e.kind === 'baseline') || null;
   const kept = entries.filter((e) => e.verdict === 'KEEP' || e.kind === 'baseline');
@@ -554,6 +567,8 @@ function writeHtmlReport(config, entries, htmlReportPath) {
       margin-bottom: 12px;
     }
     .compare-row:last-child { margin-bottom: 0; }
+    .goal-wrap { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(255, 122, 26, 0.14); }
+    .goal-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 8px; gap: 12px; flex-wrap: wrap; }
     .bar-track {
       height: 14px;
       background: rgba(255, 122, 26, 0.08);
@@ -715,6 +730,7 @@ function writeHtmlReport(config, entries, htmlReportPath) {
         <div class="bar-track"><div class="bar-best" style="width:${bestBarPct.toFixed(1)}%"></div></div>
         <span class="mono num" style="color:var(--neon-core)">${escapeHtml(best ? formatNum(best.stats.median, config.unit) : '—')}</span>
       </div>
+      ${buildGoalProgressHtml(config, totalGain)}
     </section>
 
     <section class="card chart-wrap">
@@ -806,6 +822,7 @@ Commands:
             --runs <N> (default: 3)
             --warmup <N> (default: 1)
             --min-gain <pct> (default: 2.0)
+            --goal-pct <pct> (optional target cumulative improvement %, e.g. 50)
             --cwd <repo-dir> (default: .)
 
   baseline  Verify tests pass, run benchmark N times, and lock baseline metrics
@@ -863,6 +880,7 @@ if (command === 'init') {
     warmup: Number(flags.warmup ?? 1),
     runs: Number(flags.runs ?? 3),
     minGainPct: Number(flags['min-gain'] ?? 2.0),
+    goalPct: flags['goal-pct'] !== undefined ? Number(flags['goal-pct']) : null,
     timeoutMs: Number(flags['timeout-ms'] ?? 600_000),
     createdAt: new Date().toISOString()
   };
@@ -922,6 +940,8 @@ if (command === 'status') {
         baseline: baseline ? { median: baseline.stats.median, p95: baseline.stats.p95, cvPct: baseline.stats.cvPct, commit: baseline.commit } : null,
         best: best ? { median: best.stats.median, p95: best.stats.p95, commit: best.commit } : null,
         cumulativeGainPct,
+        goalPct: config.goalPct ?? null,
+        goalMet: config.goalPct ? cumulativeGainPct >= config.goalPct : null,
         counts: {
           total: entries.filter((e) => e.kind !== 'baseline').length,
           kept: entries.filter((e) => e.verdict === 'KEEP').length,
@@ -1098,6 +1118,10 @@ if (command === 'eval') {
   const allEntries = [...entries, entry];
   writeAllReports(config, allEntries, paths);
 
+  const bestAfter = verdict === 'KEEP' ? entry : best;
+  const cumulativeGainPct = computeGainPct(baseline.stats.median, bestAfter.stats.median, config.direction);
+  const goalMet = config.goalPct ? cumulativeGainPct >= config.goalPct : null;
+
   console.log(
     JSON.stringify(
       {
@@ -1105,6 +1129,9 @@ if (command === 'eval') {
         action: 'eval',
         verdict,
         reason,
+        cumulativeGainPct,
+        goalPct: config.goalPct ?? null,
+        goalMet,
         entry,
         testFailureTail,
         reportPath: paths.reportPath,

@@ -61,8 +61,9 @@ Most teams get stuck turning that template into concrete commands, multi-run med
 At the end of the interview, pick how hard you want Antigravity + Gemini 4 Neon to push:
 
 - **Solo Loop (Right Now):** Creates a `perf/<target>-<date>` branch and iterates through ranked hypotheses one commit at a time.
-- **`/goal` Mode (Deep / Overnight Autonomous Loop):** Emits a hardened `/goal` prompt pre-wired with your locked baseline, `bench-runner.mjs eval` command, hard boundaries, and stop bar so the agent keeps grinding cleanly without losing track of prior attempts.
-- **`/swarm` Mode (Parallel Hypothesis Racing):** Emits a `/swarm` blueprint where specialist workers explore 3–4 non-overlapping optimization tracks in isolated `workspace: "share"` worktrees, then the coordinator merges and benchmarks winners **sequentially** (preventing CPU contention from poisoning benchmark numbers).
+- **`/goal` Mode (Deep / Overnight Autonomous Loop):** Emits a hardened `/goal` prompt pre-wired with your locked baseline, `bench-runner.mjs eval` command, `--goal-pct` stop bar, and hard boundaries.
+- **`/goal` + `/swarm` Mode (Goal-Driven Swarm + Optional PRs As You Go):** High-agency strategy where Gemini 4 Neon profiles the app, dynamically dispatches parallel workers in isolated `workspace: "share"` worktrees, merges & benchmarks winners sequentially, optionally opens clean PRs via `gh pr create` as verified wins land, and loops waves until your goal (e.g., `50%` reduction) is met.
+- **`/swarm` Mode (Single-Pass Parallel Race):** Races independent optimization hypotheses in isolated worktrees and merges only verified winners sequentially.
 
 ---
 

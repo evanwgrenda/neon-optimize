@@ -97,7 +97,38 @@ Sequential Verification & Merge Gate (Coordinator):
 
 ---
 
-## 4. Target-Specific Track Ideas for `/swarm`
+## 4. Goal-Driven Swarm (`/goal` + `/swarm` + Optional PRs As You Go)
+
+Best for: ambitious targets (e.g., *"50% reduction in bytes over the wire"*, *"cut p95 latency in half"*) where you want **Gemini 4 Neon** to do the heavy lifting — profiling the system, inventing strategies, orchestrating waves of parallel swarm workers in isolated worktrees, and shipping clean PRs as verified wins land.
+
+Keep the prompt **high-agency and un-micromanaged** — lock the goal, measurement contract, and safety gates, then let the model own the strategy:
+
+```text
+/goal Use a swarm to <OPTIMIZATION_GOAL — e.g., minimize total bytes sent and received by this application over the wire>. Aim for <GOAL_PCT>% reduction<IF_PRS: and make PRs as you go>.
+
+Locked Contract:
+- Repo: `<REPO_DIR>` (base branch: `<BASE_BRANCH>`)
+- Baseline: <BASELINE_MEDIAN> <UNIT> (target: <GOAL_PCT>% improvement -> <TARGET_VALUE> <UNIT>)
+- Benchmark command: `<EXACT_BENCHMARK_COMMAND>`
+- Regression gate: `<EXACT_TEST_COMMAND>` + zero visual or functional regressions
+- Harness scorer: `node <SKILL_DIR>/scripts/bench-runner.mjs eval --cwd "<REPO_DIR>" --hypothesis "<summary>" --auto-revert`
+- Hard boundaries: <BOUNDARIES>
+
+Strategy Guidance (let the swarm own the heavy lifting):
+- Profile first to find where the biggest real wins live — don't guess.
+- Spawn non-overlapping workers in isolated `workspace: "share"` worktrees to pursue independent high-leverage angles in parallel and verify `<EXACT_TEST_COMMAND>` in each worktree.
+- Score and merge winning diffs **sequentially** on the coordinator (never run CPU/network-sensitive benchmarks concurrently across workers) via `bench-runner.mjs eval`.
+- <IF_PRS: For each verified `KEEP` (or wave winner), push a clean scoped branch (`perf/<TARGET>-<N>-<slug>`) and open a PR (`gh pr create`) containing the before/after metric delta, cumulative progress toward <GOAL_PCT>%, and test proof.>
+- <IF_LOCAL: Commit each verified `KEEP` cleanly on `<PERF_BRANCH>`.>
+- Repeat waves targeting the new largest bottleneck until `goalMet: true` (>= <GOAL_PCT>%) or diminishing returns (< <MIN_GAIN_PCT>% across a wave).
+
+Final Deliverable:
+Run `node <SKILL_DIR>/scripts/bench-runner.mjs report --cwd "<REPO_DIR>"` and deliver the self-contained visual HTML improvement report (`.neon-optimize/REPORT.html`), `.neon-optimize/REPORT.md`, and the list of kept PRs/commits.
+```
+
+---
+
+## 5. Optional Track Inspiration (Only If Helpful)
 
 Pick 3 non-overlapping tracks matching the customer's target:
 

@@ -52,9 +52,11 @@ Present a brief 2–3 line summary of what you detected (stack, test command, bu
    - `Throughput` — requests/sec, jobs/sec, batch processing rate
    - `Build / CI Time` — local build, test suite, or Docker image build speed
    - `Bundle / Artifact Size` — JS/CSS gzipped bundle, Docker image, or binary size
+   - `Network / Wire Bytes` — total bytes sent & received over the wire (API payloads, assets, compression, polling)
    - `Cost` — LLM token spend, cloud compute/memory, DB reads/egress
    - `Core Web Vitals / UI Perf` — LCP, INP, CLS, TTFB, frame rate
    - `Memory / CPU Footprint` — peak RSS, heap growth, cold-start memory
+   *(Or any custom measurable metric the user specifies.)*
 
 2. **Exact Benchmark Command** *(pre-filled from recon!)*
    - Option 1 (`(Recommended)`): The best auto-detected command from `suggestedBenchmarks[<target>]` (e.g., `npm run build` with `gzip-bytes:.next/static`, or `go test -bench=. ./...`).
@@ -67,15 +69,20 @@ Present a brief 2–3 line summary of what you detected (stack, test command, bu
    - Option 2: For web/UI apps (`isWebApp: true`), combine `recommendedTestGate` + **visual regression check** (Playwright screenshots or browser before/after comparison).
    - Option 3: Custom test/smoke command (or scaffold a minimal smoke check if no tests exist yet — **strongly discourage running an optimization loop with zero correctness checks**).
 
-4. **Hard Boundaries & Stop Goal** *(short confirmation / multi-select)*
+4. **Hard Boundaries, Goal Target & Delivery Style** *(short confirmation)*
    - What is strictly **off-limits**? (e.g., no breaking API/schema changes, no new paid infrastructure, preserve exact visual appearance, keep edits scoped to specific folders)
-   - Optional target stop bar (e.g., *"Cut p95 by 35% or max 8 experiments"*).
+   - Optional numeric stop target (e.g., *"Aim for 50% reduction"* -> wired as `--goal-pct 50` in the harness)
+   - **How should verified wins be delivered?**
+     - `Local commits on one branch` (`perf/<target>-<YYYYMMDD>`)
+     - `Make PRs as you go` (open a clean, reviewable PR via `gh pr create` for each verified `KEEP` or wave winner with the metric delta)
+     - `Single summary PR at the end`
 
-5. **Execution Mode — What happens right after we lock the baseline?**
+5. **Execution Strategy — How should Gemini 4 Neon drive the loop?**
    - `(Recommended) Run the optimization loop right now` on a fresh git branch (`perf/<target>-<YYYYMMDD>`).
-   - `Generate a /goal prompt` — emit a hardened, copy-paste `/goal` prompt + initialized harness for deep, unattended multi-iteration optimization with Gemini 4 Neon.
-   - `Generate a /swarm prompt` — emit a parallel `/swarm` blueprint where multiple specialist workers race independent optimization hypotheses in isolated `workspace: "share"` worktrees and only verified winners are merged.
-   - `Prompt & harness only` — record the baseline and hand the user the exact filled-in optimization prompt without making code changes yet.
+   - `Generate a /goal prompt` — deep, unattended solo loop iterating until the target is met.
+   - `Generate a /goal + /swarm prompt` — **Goal-Driven Swarm**: let the model dynamically decompose the codebase into parallel worker tracks in isolated `workspace: "share"` worktrees, verify winners sequentially, optionally open PRs as it goes, and keep iterating waves until the goal is reached.
+   - `Generate a /swarm prompt` — single-pass parallel hypothesis race.
+   - `Prompt & harness only` — lock baseline and hand over the exact prompt without making edits yet.
 
 ---
 
@@ -98,7 +105,8 @@ Once the user answers the interview:
      --unit "<ms | req/s | bytes (gzip) | tokens | ...>" \
      --warmup 1 \
      --runs 5 \
-     --min-gain 2.0
+     --min-gain 2.0 \
+     --goal-pct "<optional target %, e.g. 50>"
    ```
    *(Adjust `--runs` to `3` for slow builds > 15s, or `5`–`7` for fast benchmarks < 2s. `.neon-optimize/` is added to `.git/info/exclude` automatically so the repo stays clean.)*
 4. **Record the verified baseline BEFORE changing a single line of application code:**
@@ -139,8 +147,8 @@ Read [references/execution-modes.md](./references/execution-modes.md) for the ex
 ### Mode B: `/goal` Handoff (Deep Autonomous Loop)
 Output a crisp, ready-to-paste **`/goal` prompt** embedding the exact `bench-runner.mjs` commands, baseline numbers, target boundaries, and stop criteria from [references/execution-modes.md](./references/execution-modes.md), and instruct the user to trigger `/goal` with it.
 
-### Mode C: `/swarm` Handoff (Parallel Hypothesis Racing)
-Output a ready-to-paste **`/swarm` prompt** defining 3–4 non-overlapping optimization tracks (e.g., *Algorithm/Hot-Path Worker*, *Caching/IO Worker*, *Bundle/Deps Worker*, *Verification Judge*) running in isolated `workspace: "share"` worktrees, with strict sequential merge-and-rebenchmark verification so compound regressions never sneak in.
+### Mode C: `/swarm` or `/goal` + `/swarm` Handoff (Model-Driven Parallel Strategy)
+Output a concise, high-agency prompt from [references/execution-modes.md](./references/execution-modes.md) that locks only the **goal, baseline, benchmark/test contract, PR delivery cadence, and sequential benchmark rule** — letting **Gemini 4 Neon** do the heavy lifting to profile the app, invent the highest-leverage strategies, and dynamically assign non-overlapping tracks to swarm workers in isolated `workspace: "share"` worktrees.
 
 ---
 
