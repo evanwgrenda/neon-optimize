@@ -1,8 +1,8 @@
 {
   "name": "neon-optimize",
   "displayName": "Neon Optimize — Guided App Optimization Loop",
-  "version": "1.0.0",
-  "description": "Interview-driven app optimization skill for Gemini 4 Neon: inspects your repo, locks exact benchmark & regression commands, records a multi-run baseline, and runs a strict keep-or-revert loop (solo, /goal, or /swarm).",
+  "version": "1.1.0",
+  "description": "Interview-driven app optimization skill for Gemini 4 Neon: inspects your repo, locks exact benchmark & regression commands, records a multi-run baseline, enforces keep-or-revert gating (solo, /goal, or /swarm), and generates a visual HTML improvement report.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Evan Grenda",

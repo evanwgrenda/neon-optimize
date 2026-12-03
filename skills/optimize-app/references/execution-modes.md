@@ -57,7 +57,7 @@ Hard boundaries:
 - Never disable tests, lower quality/accuracy, hardcode benchmark inputs, or break public APIs.
 
 Final Deliverable:
-Summarize baseline -> final best metric (% gain), list every kept commit with its individual gain, list reverted hypotheses, and link `.neon-optimize/REPORT.md`.
+Run `node <SKILL_DIR>/scripts/bench-runner.mjs report --cwd "<REPO_DIR>"` to finalize the self-contained visual HTML report (`.neon-optimize/REPORT.html`) and Markdown summary (`.neon-optimize/REPORT.md`). Summarize baseline -> final best metric (% gain), list every kept commit with its individual gain, list reverted hypotheses, and link both `.neon-optimize/REPORT.html` and `.neon-optimize/REPORT.md`.
 ```
 
 ---
@@ -92,7 +92,7 @@ Sequential Verification & Merge Gate (Coordinator):
 - Once tracks pass `<EXACT_TEST_COMMAND>`, cherry-pick/merge ONE track at a time into `<PERF_BRANCH>` and run:
   `node <SKILL_DIR>/scripts/bench-runner.mjs eval --cwd "<REPO_DIR>" --hypothesis "<track summary>" --auto-revert`
 - Keep and commit only tracks that earn `KEEP` (>= <MIN_GAIN_PCT>% improvement + zero functional/visual regressions). Revert any track that regresses or adds noise.
-- Final output: cumulative improvement table from `.neon-optimize/REPORT.md` + kept commit log.
+- Final output: run `node <SKILL_DIR>/scripts/bench-runner.mjs report --cwd "<REPO_DIR>"` and deliver the self-contained visual HTML improvement report (`.neon-optimize/REPORT.html`), cumulative improvement table from `.neon-optimize/REPORT.md`, and kept commit log.
 ```
 
 ---

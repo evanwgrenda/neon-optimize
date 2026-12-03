@@ -6,7 +6,8 @@ description: >-
   build time, bundle size, Core Web Vitals, memory, or cost — or wants to be interviewed to set up
   a measurable Gemini 4 Neon optimization loop (solo, with /goal, or with /swarm). Automatically
   inspects the repo, asks crisp clarifying questions, locks exact benchmark & regression commands,
-  records a multi-run baseline, and enforces strict keep-or-revert gating.
+  records a multi-run baseline, enforces strict keep-or-revert gating, and generates a self-contained
+  HTML improvement report (REPORT.html) with before/after charts and experiment ledger.
 ---
 
 # `optimize-app` — Guided App Optimization Interviewer & Benchmark Loop
@@ -131,7 +132,9 @@ Read [references/execution-modes.md](./references/execution-modes.md) for the ex
    - **If `KEEP`:** Commit the isolated change (`git add -A && git commit -m "perf(<target>): <hypothesis>"`) so the next iteration builds on a clean checkpoint.
    - **If `REVERT`:** Confirm working tree is cleanly reverted (already handled by `--auto-revert`), note *why* it didn't move the needle, and move to the next hypothesis.
 3. **Stop cleanly** when the target goal is met, the iteration budget is reached, or diminishing returns (< `minGainPct`) occur across 2 consecutive strong hypotheses.
-4. **Deliver the Final Report:** Summarize total gain (baseline → final best), link `.neon-optimize/REPORT.md`, list every kept commit and every reverted dead-end (so the customer's team doesn't waste time retrying them).
+4. **Deliver the Final Visual HTML & Markdown Report:**
+   - Run `node <skill-dir>/scripts/bench-runner.mjs report --cwd "<target-repo-dir>"` (also auto-updated on every `baseline` and `eval`) to finalize the self-contained **`.neon-optimize/REPORT.html`** (before/after comparison bar, inline SVG trajectory chart, KPI summary, full experiment ledger, and reproducible commands) alongside **`.neon-optimize/REPORT.md`**.
+   - Summarize total gain (baseline → final best), provide clickable links to both `.neon-optimize/REPORT.html` and `.neon-optimize/REPORT.md`, list every kept commit and every reverted dead-end (so the customer's team doesn't waste time retrying them), and optionally offer to export a copy to a custom path (`--out optimization-report.html`) to share with stakeholders.
 
 ### Mode B: `/goal` Handoff (Deep Autonomous Loop)
 Output a crisp, ready-to-paste **`/goal` prompt** embedding the exact `bench-runner.mjs` commands, baseline numbers, target boundaries, and stop criteria from [references/execution-modes.md](./references/execution-modes.md), and instruct the user to trigger `/goal` with it.

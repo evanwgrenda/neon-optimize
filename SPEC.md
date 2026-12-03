@@ -16,7 +16,7 @@ Zero external npm dependencies (Node.js >= 18 built-ins only):
   3. **Deterministic Harness & Baseline Lock** via `bench-runner.mjs` (runs regression gate first, executes warmup + N measured runs, computes median/p95/stdev/CV%, rejects noisy or broken baselines, writes `.neon-optimize/REPORT.md`).
   4. **Execution Mode Handoff** — run immediately on a `perf/*` branch, emit a copy-paste `/goal` deep-loop prompt, or emit a `/swarm` parallel hypothesis-racing prompt with sequential merge verification.
 - `skills/optimize-app/scripts/detect-stack.mjs` — read-only repo inspector emitting structured JSON.
-- `skills/optimize-app/scripts/bench-runner.mjs` — deterministic benchmark evaluator supporting `wall-ms`, `regex:<pat>`, `json:<dot.path>`, `bytes:<path>`, and `gzip-bytes:<path>` with noise-floor guarding, test gating, `--auto-revert`, JSONL ledger, and Markdown reporting.
+- `skills/optimize-app/scripts/bench-runner.mjs` — deterministic benchmark evaluator supporting `wall-ms`, `regex:<pat>`, `json:<dot.path>`, `bytes:<path>`, and `gzip-bytes:<path>` with noise-floor guarding, test gating, `--auto-revert`, JSONL ledger, Markdown reporting (`REPORT.md`), and self-contained offline visual HTML reporting (`REPORT.html` with inline SVG trajectory chart & before/after bar).
 - `skills/optimize-app/references/targets-playbook.md` — target-specific benchmark recipes & high-leverage optimization moves (`latency`, `throughput`, `build-time`, `bundle-size`, `cost`, `core-web-vitals`, `memory`).
 - `skills/optimize-app/references/execution-modes.md` — canonical prompt templates for Solo, `/goal`, and `/swarm`.
 - `skills/setup-optimize/SKILL.md` — fork-ready customization interviewer for teams.

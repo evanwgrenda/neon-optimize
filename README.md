@@ -47,7 +47,7 @@ Most teams get stuck turning that template into concrete commands, multi-run med
    - Exact regression gate (unit/integration tests, typecheck, and optional visual regression checks for web apps)
    - Hard boundaries (no breaking APIs, no paid services, exact UI preservation) & stop condition
    - Execution mode: **Run Now**, **`/goal`**, **`/swarm`**, or **Prompt Only**
-3. **Deterministic Baseline & Harness (`bench-runner.mjs`)** — Runs your regression gate *first* (refuses to optimize a broken repo), runs warmup + `N` benchmark iterations, computes **median, p95, stdev, and noise (CV%)**, and creates `.neon-optimize/REPORT.md` (automatically excluded via `.git/info/exclude`).
+3. **Deterministic Baseline & Harness (`bench-runner.mjs`)** — Runs your regression gate *first* (refuses to optimize a broken repo), runs warmup + `N` benchmark iterations, computes **median, p95, stdev, and noise (CV%)**, and generates both `.neon-optimize/REPORT.md` and a self-contained visual **`.neon-optimize/REPORT.html`** (automatically excluded via `.git/info/exclude`).
 4. **Strict Keep-or-Revert Loop** — After every single hypothesis:
    - Runs your test/regression gate first
    - Re-runs the benchmark `N` times
@@ -103,11 +103,16 @@ node skills/optimize-app/scripts/bench-runner.mjs eval \
   --hypothesis "Lazy-load heavy chart modal with dynamic import()" \
   --auto-revert
 
-# 4. Inspect cumulative progress anytime
+# 4. Inspect cumulative progress or export the visual HTML report anytime
 node skills/optimize-app/scripts/bench-runner.mjs status --cwd /path/to/your-app
+node skills/optimize-app/scripts/bench-runner.mjs report --cwd /path/to/your-app --out ./optimization-report.html
 ```
 
-Every run updates `.neon-optimize/REPORT.md` with a clean experiment ledger table (Baseline, Median, p95, CV%, vs Best, vs Baseline, Tests, Verdict, Commit SHA).
+Every run updates `.neon-optimize/REPORT.md` **and** a zero-dependency, offline-viewable **`.neon-optimize/REPORT.html`** featuring:
+- Cumulative improvement hero card (`Baseline → Best Kept`, exact delta, `p95`, kept/reverted counts)
+- Before vs. After horizontal comparison bar
+- Inline SVG optimization trajectory chart plotting baseline, kept frontier, and reverted candidates with hover tooltips
+- Full experiment ledger table (Hypothesis, Median, p95, CV%, vs Best, vs Baseline, Tests, Verdict, Commit SHA) & reproducible benchmark/test commands
 
 ---
 

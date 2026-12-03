@@ -7,7 +7,8 @@
  *   2. Evaluates every candidate change against BOTH the regression test gate AND the benchmark.
  *   3. Computes median, mean, min, p95, stdev, and noise ratio (CV%) so jitter is never mistaken for a win.
  *   4. Decides KEEP vs REVERT using an explicit minimum improvement threshold + noise guard.
- *   5. Appends structured telemetry to .neon-optimize/ledger.jsonl and updates .neon-optimize/REPORT.md.
+ *   5. Appends structured telemetry to .neon-optimize/ledger.jsonl and generates both
+ *      .neon-optimize/REPORT.md and a self-contained visual .neon-optimize/REPORT.html.
  *
  * Zero npm dependencies (Node.js >= 18).
  *
@@ -15,6 +16,7 @@
  *   node bench-runner.mjs init --target <target> --bench "<cmd>" --test "<cmd>" [options]
  *   node bench-runner.mjs baseline [--cwd <dir>]
  *   node bench-runner.mjs eval --hypothesis "<what changed>" [--auto-revert] [--cwd <dir>]
+ *   node bench-runner.mjs report [--cwd <dir>] [--out <path.html>]
  *   node bench-runner.mjs status [--cwd <dir>]
  */
 
@@ -53,7 +55,8 @@ function getPaths(cwd) {
     stateDir,
     configPath: path.join(stateDir, 'config.json'),
     ledgerPath: path.join(stateDir, 'ledger.jsonl'),
-    reportPath: path.join(stateDir, 'REPORT.md')
+    reportPath: path.join(stateDir, 'REPORT.md'),
+    htmlReportPath: path.join(stateDir, 'REPORT.html')
   };
 }
 
@@ -284,6 +287,502 @@ function writeReport(config, entries, reportPath) {
   fs.writeFileSync(reportPath, lines.join('\n'), 'utf8');
 }
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildTrajectorySvg(config, entries) {
+  const measured = entries
+    .map((e, idx) => ({ ...e, idx }))
+    .filter((e) => e.stats && Number.isFinite(e.stats.median));
+
+  if (measured.length === 0) {
+    return '<div class="empty-chart">Record a baseline and run experiments to plot the optimization trajectory.</div>';
+  }
+
+  const width = 820;
+  const height = 270;
+  const pad = { top: 26, right: 28, bottom: 40, left: 78 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const vals = measured.map((m) => m.stats.median);
+  let minVal = Math.min(...vals);
+  let maxVal = Math.max(...vals);
+  if (minVal === maxVal) {
+    const span = minVal === 0 ? 1 : Math.abs(minVal) * 0.2;
+    minVal = Math.max(0, minVal - span);
+    maxVal = maxVal + span;
+  } else {
+    const margin = (maxVal - minVal) * 0.14;
+    minVal = Math.max(0, minVal - margin);
+    maxVal = maxVal + margin;
+  }
+
+  const xOf = (i) => (measured.length === 1 ? pad.left + plotW / 2 : pad.left + (i / (measured.length - 1)) * plotW);
+  const yOf = (v) => pad.top + ((maxVal - v) / (maxVal - minVal || 1)) * plotH;
+
+  // Horizontal grid + Y ticks
+  const yTicks = 4;
+  let gridSvg = '';
+  for (let t = 0; t <= yTicks; t++) {
+    const frac = t / yTicks;
+    const val = maxVal - frac * (maxVal - minVal);
+    const y = pad.top + frac * plotH;
+    gridSvg += `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}" stroke="rgba(255,122,26,0.12)" stroke-width="1"/>`;
+    gridSvg += `<text x="${pad.left - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#8C7365" font-size="11" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">${escapeHtml(formatNum(val, ''))}</text>`;
+  }
+
+  // Baseline dashed reference line
+  const baseline = measured.find((m) => m.kind === 'baseline') || measured[0];
+  const baseY = yOf(baseline.stats.median);
+  const baselineLine = `<line x1="${pad.left}" y1="${baseY.toFixed(1)}" x2="${width - pad.right}" y2="${baseY.toFixed(1)}" stroke="rgba(140,115,101,0.55)" stroke-dasharray="5 5" stroke-width="1.2"/>` +
+    `<text x="${width - pad.right}" y="${(baseY - 6).toFixed(1)}" text-anchor="end" fill="#8C7365" font-size="10" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">BASELINE ${escapeHtml(formatNum(baseline.stats.median, config.unit))}</text>`;
+
+  // Kept frontier path (tracks running best kept median across runs)
+  let currentBest = baseline.stats.median;
+  const frontierPts = measured.map((m, i) => {
+    if (m.kind === 'baseline' || m.verdict === 'KEEP') {
+      currentBest = m.stats.median;
+    }
+    return `${xOf(i).toFixed(1)},${yOf(currentBest).toFixed(1)}`;
+  });
+  const frontierPath = measured.length > 1
+    ? `<polyline fill="none" stroke="#FF7A1A" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" filter="url(#neonGlow)" points="${frontierPts.join(' ')}"/>`
+    : '';
+
+  // Plotted points & X labels
+  let dotsSvg = '';
+  measured.forEach((m, i) => {
+    const cx = xOf(i);
+    const cy = yOf(m.stats.median);
+    const isKept = m.kind === 'baseline' || m.verdict === 'KEEP';
+    const fill = m.kind === 'baseline' ? '#FFF3D6' : isKept ? '#FF7A1A' : '#160D08';
+    const stroke = m.kind === 'baseline' ? '#FF7A1A' : isKept ? '#FFF3D6' : '#8C7365';
+    const r = isKept ? 5.5 : 4.2;
+    const tip = `#${m.idx} ${m.hypothesis} | Median: ${formatNum(m.stats.median, config.unit)} | Verdict: ${m.kind === 'baseline' ? 'BASELINE' : m.verdict}`;
+    dotsSvg += `<g>` +
+      `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="2"><title>${escapeHtml(tip)}</title></circle>` +
+      `<text x="${cx.toFixed(1)}" y="${height - 14}" text-anchor="middle" fill="#8C7365" font-size="11" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">#${m.idx}</text>` +
+      `</g>`;
+  });
+
+  return `<svg viewBox="0 0 ${width} ${height}" class="chart-svg" role="img" aria-label="Optimization trajectory chart">
+    <defs>
+      <filter id="neonGlow" x="-20%" y="-20%" width="140%" height="140%">
+        <feGaussianBlur stdDeviation="3" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+    ${gridSvg}
+    ${baselineLine}
+    ${frontierPath}
+    ${dotsSvg}
+  </svg>`;
+}
+
+function writeHtmlReport(config, entries, htmlReportPath) {
+  const baseline = entries.find((e) => e.kind === 'baseline') || null;
+  const kept = entries.filter((e) => e.verdict === 'KEEP' || e.kind === 'baseline');
+  const best = kept[kept.length - 1] || baseline;
+  const keptCount = entries.filter((e) => e.verdict === 'KEEP').length;
+  const revertedCount = entries.filter((e) => e.verdict === 'REVERT').length;
+  const totalGain = baseline && best ? computeGainPct(baseline.stats.median, best.stats.median, config.direction) : 0;
+
+  // Before/After comparison bar widths
+  let baseBarPct = 100;
+  let bestBarPct = 100;
+  if (baseline && best) {
+    const maxVal = Math.max(baseline.stats.median, best.stats.median, 0.0001);
+    baseBarPct = Math.max(4, Math.min(100, (baseline.stats.median / maxVal) * 100));
+    bestBarPct = Math.max(4, Math.min(100, (best.stats.median / maxVal) * 100));
+  }
+
+  const deltaAbs =
+    baseline && best ? Number((best.stats.median - baseline.stats.median).toFixed(2)) : null;
+  const deltaSigned =
+    deltaAbs === null ? '—' : `${deltaAbs > 0 ? '+' : ''}${formatNum(deltaAbs, config.unit)}`;
+
+  const rowsHtml = entries
+    .map((e, idx) => {
+      const verdict = e.kind === 'baseline' ? 'BASELINE' : e.verdict;
+      const badgeClass =
+        verdict === 'KEEP' ? 'badge-keep' : verdict === 'BASELINE' ? 'badge-base' : 'badge-revert';
+      const testsLabel = e.testsPassed === true ? 'PASS' : e.testsPassed === false ? 'FAIL' : '—';
+      const testsClass = e.testsPassed === true ? 'pass' : e.testsPassed === false ? 'fail' : 'muted';
+      const vsBest =
+        e.gainVsBestPct !== undefined && e.gainVsBestPct !== null
+          ? `${e.gainVsBestPct >= 0 ? '+' : ''}${e.gainVsBestPct}%`
+          : '—';
+      const vsBase =
+        e.gainVsBaselinePct !== undefined && e.gainVsBaselinePct !== null
+          ? `${e.gainVsBaselinePct >= 0 ? '+' : ''}${e.gainVsBaselinePct}%`
+          : '—';
+      return `<tr>
+        <td class="mono muted">#${idx}</td>
+        <td>
+          <div class="hyp-title">${escapeHtml(e.hypothesis || '')}</div>
+          ${e.reason ? `<div class="hyp-reason">${escapeHtml(e.reason)}</div>` : ''}
+        </td>
+        <td class="mono num">${escapeHtml(e.stats ? formatNum(e.stats.median, config.unit) : '—')}</td>
+        <td class="mono num muted">${escapeHtml(e.stats ? formatNum(e.stats.p95, config.unit) : '—')}</td>
+        <td class="mono num muted">${escapeHtml(e.stats ? `${e.stats.cvPct}%` : '—')}</td>
+        <td class="mono num ${e.gainVsBestPct > 0 ? 'gain-pos' : ''}">${escapeHtml(vsBest)}</td>
+        <td class="mono num ${e.gainVsBaselinePct > 0 ? 'gain-pos' : ''}">${escapeHtml(vsBase)}</td>
+        <td class="mono ${testsClass}">${testsLabel}</td>
+        <td><span class="badge ${badgeClass}">${verdict}</span></td>
+        <td class="mono muted">${escapeHtml(e.commit || '—')}</td>
+      </tr>`;
+    })
+    .join('\n');
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>✦ Optimization Report — ${escapeHtml(config.repoName)} (${escapeHtml(config.target)})</title>
+  <style>
+    :root {
+      --bg-void: #070301;
+      --surface-wire: #160D08;
+      --surface-elev: #1E120B;
+      --neon-core: #FFF3D6;
+      --neon-amber: #FF7A1A;
+      --neon-ember: #B83800;
+      --text-body: #E8DDD2;
+      --text-muted: #8C7365;
+      --border-dim: rgba(255, 122, 26, 0.22);
+      --border-lit: rgba(255, 122, 26, 0.65);
+      --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at 50% -10%, rgba(184, 56, 0, 0.16), var(--bg-void) 55%);
+      background-color: var(--bg-void);
+      color: var(--text-body);
+      font-family: var(--sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 40px 24px 72px;
+    }
+    .eyebrow {
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--neon-amber);
+      margin-bottom: 8px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: clamp(28px, 4vw, 38px);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      color: var(--neon-core);
+      text-shadow: 0 0 6px rgba(255, 122, 26, 0.75), 0 0 22px rgba(184, 56, 0, 0.45);
+    }
+    .subtitle {
+      margin: 0 0 28px;
+      color: var(--text-muted);
+      font-size: 14px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--surface-wire);
+      border: 1px solid var(--border-dim);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card-hero {
+      border-color: var(--border-lit);
+      box-shadow: inset 0 0 12px rgba(255, 122, 26, 0.16), 0 0 24px rgba(184, 56, 0, 0.22);
+    }
+    .kpi-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+    .kpi-val {
+      font-family: var(--mono);
+      font-size: 28px;
+      font-weight: 500;
+      color: var(--neon-core);
+    }
+    .kpi-hero {
+      color: var(--neon-core);
+      text-shadow: 0 0 8px rgba(255, 122, 26, 0.85), 0 0 20px rgba(184, 56, 0, 0.5);
+    }
+    .kpi-sub {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+    .section-title {
+      font-size: 14px;
+      font-family: var(--mono);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--neon-amber);
+      margin: 0 0 14px;
+    }
+    .compare-row {
+      display: grid;
+      grid-template-columns: 110px 1fr 140px;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .compare-row:last-child { margin-bottom: 0; }
+    .bar-track {
+      height: 14px;
+      background: rgba(255, 122, 26, 0.08);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 122, 26, 0.16);
+    }
+    .bar-base {
+      height: 100%;
+      background: rgba(140, 115, 101, 0.65);
+      border-radius: 999px;
+    }
+    .bar-best {
+      height: 100%;
+      background: linear-gradient(90deg, #B83800, #FF7A1A, #FFF3D6);
+      box-shadow: 0 0 14px rgba(255, 122, 26, 0.65);
+      border-radius: 999px;
+    }
+    .chart-wrap { margin-bottom: 24px; }
+    .chart-svg { width: 100%; height: auto; display: block; }
+    .chart-legend {
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 8px;
+    }
+    .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+    .dot-base { background: #FFF3D6; border: 1.5px solid #FF7A1A; }
+    .dot-keep { background: #FF7A1A; border: 1.5px solid #FFF3D6; }
+    .dot-rev { background: #160D08; border: 1.5px solid #8C7365; }
+    .empty-chart { padding: 32px; text-align: center; color: var(--text-muted); font-family: var(--mono); font-size: 13px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+      text-align: left;
+      padding: 10px 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-dim);
+      white-space: nowrap;
+    }
+    td {
+      padding: 11px 10px;
+      border-bottom: 1px solid rgba(255, 122, 26, 0.1);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+    .mono { font-family: var(--mono); }
+    .num { text-align: right; white-space: nowrap; }
+    .muted { color: var(--text-muted); }
+    .gain-pos { color: var(--neon-core); }
+    .pass { color: #A6E3A1; }
+    .fail { color: #FF6B57; }
+    .hyp-title { color: var(--text-body); font-weight: 500; }
+    .hyp-reason { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+    }
+    .badge-keep {
+      background: rgba(255, 122, 26, 0.2);
+      color: var(--neon-core);
+      border: 1px solid rgba(255, 122, 26, 0.7);
+      box-shadow: 0 0 10px rgba(255, 122, 26, 0.25);
+    }
+    .badge-base {
+      background: rgba(255, 243, 214, 0.1);
+      color: var(--neon-core);
+      border: 1px solid rgba(255, 243, 214, 0.35);
+    }
+    .badge-revert {
+      background: rgba(140, 115, 101, 0.12);
+      color: var(--text-muted);
+      border: 1px solid rgba(140, 115, 101, 0.35);
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-top: 24px;
+    }
+    .code-pill {
+      display: block;
+      margin-top: 4px;
+      padding: 8px 10px;
+      background: var(--bg-void);
+      border: 1px solid rgba(255, 122, 26, 0.18);
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-body);
+      overflow-wrap: anywhere;
+    }
+    .footer {
+      margin-top: 28px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="eyebrow">✦ NEON OPTIMIZE · BENCHMARK REPORT</div>
+    <h1>${escapeHtml(config.repoName)} — ${escapeHtml(config.target)}</h1>
+    <p class="subtitle">
+      Direction: <span class="mono">${config.direction === 'higher' ? 'higher is better' : 'lower is better'}</span> ·
+      Sampling: <span class="mono">${config.warmup} warmup + ${config.runs} measured runs</span> ·
+      Min Keep Threshold: <span class="mono">${config.minGainPct}%</span>
+    </p>
+
+    <section class="kpi-grid">
+      <div class="card card-hero">
+        <div class="kpi-label">Cumulative Improvement</div>
+        <div class="kpi-val kpi-hero">${totalGain >= 0 ? '+' : ''}${totalGain}%</div>
+        <div class="kpi-sub">Delta: ${escapeHtml(deltaSigned)}</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Baseline Median</div>
+        <div class="kpi-val">${escapeHtml(baseline ? formatNum(baseline.stats.median, config.unit) : '—')}</div>
+        <div class="kpi-sub">p95: ${escapeHtml(baseline ? formatNum(baseline.stats.p95, config.unit) : '—')} · CV ${baseline ? baseline.stats.cvPct : '—'}%</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Best Kept Median</div>
+        <div class="kpi-val">${escapeHtml(best ? formatNum(best.stats.median, config.unit) : '—')}</div>
+        <div class="kpi-sub">p95: ${escapeHtml(best ? formatNum(best.stats.p95, config.unit) : '—')} · Commit ${escapeHtml(best?.commit || '—')}</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Experiments</div>
+        <div class="kpi-val">${keptCount} <span class="muted" style="font-size:16px">kept</span> / ${revertedCount} <span class="muted" style="font-size:16px">reverted</span></div>
+        <div class="kpi-sub">${entries.filter((e) => e.kind !== 'baseline').length} total candidates tested</div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom:24px">
+      <h2 class="section-title">Before vs. After</h2>
+      <div class="compare-row">
+        <span class="mono muted">Baseline</span>
+        <div class="bar-track"><div class="bar-base" style="width:${baseBarPct.toFixed(1)}%"></div></div>
+        <span class="mono num">${escapeHtml(baseline ? formatNum(baseline.stats.median, config.unit) : '—')}</span>
+      </div>
+      <div class="compare-row">
+        <span class="mono" style="color:var(--neon-core)">Best Kept</span>
+        <div class="bar-track"><div class="bar-best" style="width:${bestBarPct.toFixed(1)}%"></div></div>
+        <span class="mono num" style="color:var(--neon-core)">${escapeHtml(best ? formatNum(best.stats.median, config.unit) : '—')}</span>
+      </div>
+    </section>
+
+    <section class="card chart-wrap">
+      <h2 class="section-title">Optimization Trajectory</h2>
+      ${buildTrajectorySvg(config, entries)}
+      <div class="chart-legend">
+        <span><i class="dot dot-base"></i>Baseline</span>
+        <span><i class="dot dot-keep"></i>Kept Frontier</span>
+        <span><i class="dot dot-rev"></i>Reverted Candidate</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">Experiment Ledger</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Hypothesis</th>
+              <th class="num">Median</th>
+              <th class="num">p95</th>
+              <th class="num">CV%</th>
+              <th class="num">vs Best</th>
+              <th class="num">vs Base</th>
+              <th>Tests</th>
+              <th>Verdict</th>
+              <th>Commit</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || '<tr><td colspan="10" class="muted mono">No runs recorded yet.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="meta-grid">
+      <div class="card">
+        <div class="kpi-label">Benchmark Command</div>
+        <code class="code-pill">${escapeHtml(config.benchCmd)}</code>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Regression Gate</div>
+        <code class="code-pill">${escapeHtml(config.testCmd || 'none configured')}</code>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Metric Extractor</div>
+        <code class="code-pill">${escapeHtml(config.metricMode)} (${escapeHtml(config.unit || 'units')})</code>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>Generated by Neon Optimize (zero-dependency deterministic harness)</span>
+      <span>Updated ${escapeHtml(new Date().toISOString())}</span>
+    </footer>
+  </main>
+</body>
+</html>
+`;
+  fs.writeFileSync(htmlReportPath, html, 'utf8');
+}
+
+function writeAllReports(config, entries, paths) {
+  writeReport(config, entries, paths.reportPath);
+  writeHtmlReport(config, entries, paths.htmlReportPath);
+}
+
 function ensureGitExclude(cwd) {
   const excludePath = path.join(cwd, '.git', 'info', 'exclude');
   if (!fs.existsSync(excludePath)) return;
@@ -297,7 +796,7 @@ function printHelp() {
   console.log(`Neon Optimize — Deterministic Benchmark & Keep/Revert Harness
 
 Commands:
-  init      Initialize .neon-optimize/config.json & REPORT.md
+  init      Initialize .neon-optimize/config.json, REPORT.md, and REPORT.html
             --target <latency|throughput|build-time|bundle-size|cost|core-web-vitals|memory>
             --bench "<exact benchmark command>"
             --test "<exact test command>" (optional, strongly recommended)
@@ -315,6 +814,10 @@ Commands:
   eval      Run tests + benchmark for a single candidate change and decide KEEP or REVERT
             --hypothesis "<concise description of change>"
             [--auto-revert] (reverts tracked git changes on REVERT verdict)
+            [--cwd <repo-dir>]
+
+  report    Regenerate .neon-optimize/REPORT.md and self-contained visual REPORT.html
+            [--out <custom-path.html>]
             [--cwd <repo-dir>]
 
   status    Print current baseline, best kept metric, and past hypotheses as JSON
@@ -372,8 +875,14 @@ if (command === 'init') {
   if (!flags['no-git-exclude']) {
     ensureGitExclude(cwd);
   }
-  writeReport(config, readLedger(paths.ledgerPath), paths.reportPath);
-  console.log(JSON.stringify({ ok: true, action: 'init', configPath: paths.configPath, reportPath: paths.reportPath, config }, null, 2));
+  writeAllReports(config, readLedger(paths.ledgerPath), paths);
+  console.log(
+    JSON.stringify(
+      { ok: true, action: 'init', configPath: paths.configPath, reportPath: paths.reportPath, htmlReportPath: paths.htmlReportPath, config },
+      null,
+      2
+    )
+  );
   process.exit(0);
 }
 
@@ -382,6 +891,21 @@ if (!fs.existsSync(paths.configPath)) {
   process.exit(1);
 }
 const config = JSON.parse(fs.readFileSync(paths.configPath, 'utf8'));
+
+if (command === 'report') {
+  const entries = readLedger(paths.ledgerPath);
+  const outHtml = flags.out ? path.resolve(cwd, flags.out) : paths.htmlReportPath;
+  writeReport(config, entries, paths.reportPath);
+  writeHtmlReport(config, entries, outHtml);
+  console.log(
+    JSON.stringify(
+      { ok: true, action: 'report', reportPath: paths.reportPath, htmlReportPath: outHtml, entries: entries.length },
+      null,
+      2
+    )
+  );
+  process.exit(0);
+}
 
 if (command === 'status') {
   const entries = readLedger(paths.ledgerPath);
@@ -461,14 +985,20 @@ if (command === 'baseline') {
 
   // Fresh baseline resets ledger so metrics are apples-to-apples
   fs.writeFileSync(paths.ledgerPath, JSON.stringify(entry) + '\n', 'utf8');
-  writeReport(config, [entry], paths.reportPath);
+  writeAllReports(config, [entry], paths);
 
   const warning =
     stats.cvPct > 5
       ? `High benchmark variance detected (CV=${stats.cvPct}%). Consider increasing --runs, closing heavy background apps, or pinning fixed fixtures.`
       : null;
 
-  console.log(JSON.stringify({ ok: true, action: 'baseline', entry, warning, reportPath: paths.reportPath }, null, 2));
+  console.log(
+    JSON.stringify(
+      { ok: true, action: 'baseline', entry, warning, reportPath: paths.reportPath, htmlReportPath: paths.htmlReportPath },
+      null,
+      2
+    )
+  );
   process.exit(0);
 }
 
@@ -566,7 +1096,7 @@ if (command === 'eval') {
 
   appendLedger(paths.ledgerPath, entry);
   const allEntries = [...entries, entry];
-  writeReport(config, allEntries, paths.reportPath);
+  writeAllReports(config, allEntries, paths);
 
   console.log(
     JSON.stringify(
@@ -578,6 +1108,7 @@ if (command === 'eval') {
         entry,
         testFailureTail,
         reportPath: paths.reportPath,
+        htmlReportPath: paths.htmlReportPath,
         nextStep:
           verdict === 'KEEP'
             ? `Commit this winning change (e.g., git add -A && git commit -m "perf(${config.target}): ${hypothesis.slice(0, 60)}") before trying the next hypothesis.`
