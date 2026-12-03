@@ -1,0 +1,36 @@
+name: Validate Antigravity Plugin
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate plugin.json and SKILL.md frontmatter
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const allowed = new Set(["name","displayName","version","description","logo","suggestedPrompts","author","homepage","repository","disabled"]);
+            const m = JSON.parse(fs.readFileSync("plugin.json", "utf8"));
+            for (const k of Object.keys(m)) {
+              if (!allowed.has(k)) throw new Error("Unsupported plugin.json key: " + k);
+            }
+            if (!/^[a-z0-9-]+$/.test(m.name)) throw new Error("Invalid plugin name");
+            const skills = fs.readdirSync("skills", { withFileTypes: true }).filter(d => d.isDirectory());
+            if (!skills.length) throw new Error("No skills found under skills/");
+            for (const d of skills) {
+              const raw = fs.readFileSync(path.join("skills", d.name, "SKILL.md"), "utf8");
+              if (!/^---\r?\n[\s\S]*?name:\s*[a-z0-9-]+[\s\S]*?description:/m.test(raw)) {
+                throw new Error("Invalid SKILL.md frontmatter in " + d.name);
+              }
+            }
+            console.log("✦ Plugin manifest & skills validated:", m.name);
+          '

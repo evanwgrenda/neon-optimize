@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Neon Christmas four-point amber spark">
+  <defs>
+    <radialGradient id="ambient" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF7A1A" stop-opacity="0.34" />
+      <stop offset="55%" stop-color="#B83800" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#070301" stop-opacity="0" />
+    </radialGradient>
+    <filter id="ember-glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="16" result="blur1" />
+      <feColorMatrix type="matrix" values="1 0 0 0 0.72  0 0.35 0 0 0.14  0 0 0 0 0  0 0 0 0.95 0" in="blur1" result="ember" />
+      <feGaussianBlur stdDeviation="5" in="SourceGraphic" result="amber" />
+      <feMerge>
+        <feMergeNode in="ember" />
+        <feMergeNode in="amber" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <linearGradient id="tube-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF7A1A" stop-opacity="0.85" />
+      <stop offset="50%" stop-color="#FFF3D6" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#B83800" stop-opacity="0.85" />
+    </linearGradient>
+  </defs>
+
+  <!-- Warm pitch-black backing with subtle 10% breathing margin -->
+  <rect x="20" y="20" width="216" height="216" rx="44" fill="#070301" />
+  <rect x="22" y="22" width="212" height="212" rx="42" fill="none" stroke="url(#tube-ring)" stroke-width="2.5" opacity="0.7" />
+
+  <!-- Subtle warm halation behind glass tube -->
+  <circle cx="128" cy="128" r="88" fill="url(#ambient)" />
+
+  <!-- Incandescent four-point star spark (✦) -->
+  <g filter="url(#ember-glow)">
+    <path
+      d="M128 54 C132 98 158 124 202 128 C158 132 132 158 128 202 C124 158 98 132 54 128 C98 124 124 98 128 54 Z"
+      fill="none"
+      stroke="#FF7A1A"
+      stroke-width="9"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M128 54 C132 98 158 124 202 128 C158 132 132 158 128 202 C124 158 98 132 54 128 C98 124 124 98 128 54 Z"
+      fill="#FFF3D6"
+      stroke="#FFF3D6"
+      stroke-width="2.5"
+      stroke-linejoin="round"
+    />
+  </g>
+</svg>
